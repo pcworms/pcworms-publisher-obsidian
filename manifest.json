@@ -1,7 +1,7 @@
 {
   "id": "pcworms-publisher",
   "name": "ناشر کرم‌های کامپیوتر",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "minAppVersion": "1.4.4",
   "description": "پیش‌نمایش، فرستادن و بازبینی نوشته‌های وبلاگ کرم‌های کامپیوتر از داخل Obsidian.",
   "author": "کرم‌های کامپیوتر",

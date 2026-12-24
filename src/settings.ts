@@ -17,5 +17,9 @@ export class Tab extends PluginSettingTab {
       const r = await this.p.call('whoami', {});
       new Notice(`وصل شد: ${r.id}، ${r.role === 'editor' ? 'ویراستار' : 'نویسنده'}`);
     })));
+    new Setting(el)
+      .setName('گرفتن مطالب')
+      .setDesc('نوشته‌ها در پوشه‌ی pcworms و برگه‌ها در pcworms/pages می‌آیند. ویراستار همه را می‌گیرد و نویسنده نوشته‌های خودش را. فایلی که داری بازنویسی نمی‌شود.')
+      .addButton(b => b.setButtonText('بگیر').onClick(() => this.p.guard(() => this.p.pull())));
   }
 }

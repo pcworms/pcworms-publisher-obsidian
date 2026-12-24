@@ -36,7 +36,7 @@ class Plugin {
   async loadData() { return this.saved; }
   async saveData(d) { this.saved = structuredClone(d); }
   addSettingTab(t) { this.tab = t; }
-  addRibbonIcon(_, __, f) { this.ribbon = f; }
+  addRibbonIcon(icon, _, f) { (this.ribbon ??= {})[icon] = f; }
   addCommand(c) { this.commands[c.id] = c; }
   registerMarkdownCodeBlockProcessor(lang, f) { this.blocks[lang] = f; }
 }
@@ -44,7 +44,7 @@ const seen = { notices: [], modals: [], request: null };
 const stub = {
   Plugin, Modal, Setting, TFile,
   PluginSettingTab: class { constructor(app) { this.app = app; this.containerEl = new El(); } },
-  Notice: class { constructor(m) { seen.notices.push(m); } },
+  Notice: class { constructor(m) { seen.notices.push(m); } setMessage(m) { seen.progress = m; } hide() { seen.hidden = true; } },
   arrayBufferToBase64: b => Buffer.from(b).toString('base64'),
   requestUrl: o => seen.request(o),
 };

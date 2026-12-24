@@ -78,7 +78,7 @@ test('پیش‌نمایش: عنوان و پیوست‌ها همراه یاددا
   const { p, state } = await open({ files: [png, note], fm: { cover: '[[عکس.PNG]]' }, embeds: ['عکس.PNG|300', encodeURIComponent('عکس.PNG'), 'https://x.test/a.png', 'یادداشت دیگر', 'نیست.png'] });
   state.active = note;
   assert.equal(p.commands.preview.checkCallback(true), true); assert.equal(got.length, 0, 'فقط پرسیدن نباید چیزی بفرستد');
-  p.ribbon(); while (!seen.modals.length) await tick();
+  p.ribbon.send(); while (!seen.modals.length) await tick();
   assert.equal(got[0].data.markdown, '---\ntitle: "a $& b"\ntags: [x]\n---\nمتن');
   assert.deepEqual(got[0].data.assets, [{ name: 'عکس.PNG', data: Buffer.from('png').toString('base64') }]);
   const m = seen.modals[0], [frame] = m.contentEl.all('iframe');
@@ -135,6 +135,19 @@ test('ویراستار برگه‌ها را هم می‌گیرد، جدا از �
   assert.ok(byPath.has('pcworms/about.md') && byPath.has('pcworms/pages/about.md'));
   assert.equal(byPath.get('pcworms/pages/write.md').data, 'نسخه‌ی خودم');
   assert.equal(got.length, 3); assert.match(seen.notices.at(-1), /1 نوشته‌ی تازه و 1 برگه‌ی تازه/);
+});
+
+test('دکمه‌ی گرفتن مطالب در نوار کناری و تنظیمات هست', async () => {
+  let posts = [{ slug: 'a' }, { slug: 'b' }];
+  const got = blog({ list: () => ({ posts, pages: [] }), pull: d => ({ markdown: d.slug }) }), { p, byPath } = await open();
+  seen.hidden = false; p.ribbon.download(); p.ribbon.download(); while (!seen.hidden) await tick();
+  assert.equal(got.filter(g => g.what === 'list').length, 1, 'دو بار زدن، دو بار نمی‌گیرد');
+  assert.ok(byPath.has('pcworms/a.md') && byPath.has('pcworms/b.md')); assert.match(seen.progress, /2 از 2/);
+  p.tab.display(); const s = p.tab.containerEl.all('setting').find(x => x.text === 'گرفتن مطالب');
+  posts = []; seen.hidden = false; s.buttons[0].click(); while (!seen.hidden) await tick();
+  assert.match(seen.notices.at(-1), /مطلبی روی سایت نیست/);
+  seen.request = async () => { throw new Error('x'); }; seen.hidden = false; p.ribbon.download(); while (!seen.hidden) await tick(); await tick();
+  assert.match(seen.notices.at(-1), /وصل نشد/); assert.equal(p.pulling, false, 'بعد از خطا دوباره می‌شود زد');
 });
 
 test('مشخصات برگه نوع را می‌گذارد و نوشته‌ی کاربر را نگه می‌دارد', async () => {

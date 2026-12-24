@@ -6,6 +6,7 @@ import { Tab } from './settings';
 
 export default class Publisher extends Plugin {
   s!: Settings;
+  private pulling = false;
 
   override async onload() {
     this.s = Object.assign({ site: 'https://pcworms.ir', key: '' }, await this.loadData());
@@ -17,6 +18,7 @@ export default class Publisher extends Plugin {
       checkCallback: check => { const f = current(); if (!f) return false; if (!check) void this.guard(() => fn(f)); return true; },
     });
     this.addRibbonIcon('send', 'پیش‌نمایش برای وبلاگ', () => { const f = current(); if (f) void this.guard(() => this.preview(f)); else new Notice('اول یک یادداشت باز کن.'); });
+    this.addRibbonIcon('download', 'آوردن نوشته‌ها و برگه‌ها از وبلاگ', () => void this.guard(() => this.pull()));
     note('preview', 'پیش‌نمایش این یادداشت', f => this.preview(f));
     note('publish', 'فرستادن این یادداشت', f => this.publish(f));
     note('unpublish', 'برداشتن این یادداشت از سایت', f => this.unpublish(f));
@@ -81,16 +83,24 @@ export default class Publisher extends Plugin {
   }
 
   async pull() {
-    const { posts, pages = [] } = await this.call('list', {}), dir = 'pcworms';
-    const n = await this.bring(dir, posts), m = pages.length ? await this.bring(`${dir}/pages`, pages) : 0;
-    new Notice(`${n} نوشته‌ی تازه${pages.length ? ` و ${m} برگه‌ی تازه` : ''} در پوشه‌ی ${dir} گذاشته شد.`);
+    if (this.pulling) return;   // دو بار زدن دکمه
+    this.pulling = true;
+    const wait = new Notice('در حال گرفتن مطالب…', 0);
+    try {
+      const { posts, pages = [] } = await this.call('list', {}), dir = 'pcworms', all = posts.length + pages.length;
+      let i = 0;
+      const step = () => { wait.setMessage(`در حال گرفتن مطالب… ${++i} از ${all}`); };
+      const n = await this.bring(dir, posts, step), m = pages.length ? await this.bring(`${dir}/pages`, pages, step) : 0;
+      new Notice(all ? `${n} نوشته‌ی تازه${pages.length ? ` و ${m} برگه‌ی تازه` : ''} در پوشه‌ی ${dir} گذاشته شد.` : 'با این کلید مطلبی روی سایت نیست. کلید «نویسنده» فقط نوشته‌های خودش را می‌گیرد.', 8000);
+    } finally { this.pulling = false; wait.hide(); }
   }
 
-  private async bring(dir: string, list: { slug: string }[]) {
+  private async bring(dir: string, list: { slug: string }[], step: () => void) {
     const { vault } = this.app;
     let n = 0;
     if (!vault.getAbstractFileByPath(dir)) await vault.createFolder(dir);
     for (const { slug } of list) {
+      step();
       const path = `${dir}/${slug.replace(/[\\/:*?"<>|#^\[\]]/g, '-')}.md`;
       if (vault.getAbstractFileByPath(path)) continue;   // فایل موجود هرگز بازنویسی نمی‌شود
       await vault.create(path, (await this.call('pull', { slug })).markdown);
