@@ -127,6 +127,22 @@ test('آوردن نوشته‌ها فایل موجود را بازنویسی ن�
   assert.deepEqual(got.map(g => g.what), ['list', 'pull']);
 });
 
+test('ویراستار برگه‌ها را هم می‌گیرد، جدا از نوشته‌ها', async () => {
+  const mine = new TFile('pcworms/pages/write.md', 'نسخه‌ی خودم');
+  const got = blog({ list: { posts: [{ slug: 'about' }], pages: [{ slug: 'about' }, { slug: 'write' }] }, pull: d => ({ markdown: 'از سایت ' + d.slug }) });
+  const { p, byPath } = await open({ files: [mine] });
+  await p.pull();
+  assert.ok(byPath.has('pcworms/about.md') && byPath.has('pcworms/pages/about.md'));
+  assert.equal(byPath.get('pcworms/pages/write.md').data, 'نسخه‌ی خودم');
+  assert.equal(got.length, 3); assert.match(seen.notices.at(-1), /1 نوشته‌ی تازه و 1 برگه‌ی تازه/);
+});
+
+test('مشخصات برگه نوع را می‌گذارد و نوشته‌ی کاربر را نگه می‌دارد', async () => {
+  const { p, state } = await open({ fm: { title: 'قوانین', tags: ['x'] } });
+  await p.pageProperties(new TFile('n.md', 'متن'));
+  assert.deepEqual(state.fm, { title: 'قوانین', tags: ['x'], slug: '', type: 'page', summary: '' });
+});
+
 test('صف بازبینی نشان داده و تایید می‌شود', async () => {
   let items = [{ id: 'c1', kind: 'comment', name: 'مهمان', text: '<b>سلام</b>', on: 'نوشته' }];
   const got = blog({ queue: () => ({ items }), moderate: () => { items = []; return { message: 'تایید شد.' }; } }), { p } = await open();

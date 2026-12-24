@@ -21,8 +21,9 @@ export default class Publisher extends Plugin {
     note('publish', 'فرستادن این یادداشت', f => this.publish(f));
     note('unpublish', 'برداشتن این یادداشت از سایت', f => this.unpublish(f));
     note('properties', 'افزودن مشخصات نوشته', f => this.properties(f));
+    note('page', 'افزودن مشخصات برگه', f => this.pageProperties(f));
     this.addCommand({ id: 'queue', name: 'صف بازبینی', callback: () => new Queue(this.app, this).open() });
-    this.addCommand({ id: 'pull', name: 'آوردن نوشته‌های من به این والت', callback: () => this.guard(() => this.pull()) });
+    this.addCommand({ id: 'pull', name: 'آوردن نوشته‌ها و برگه‌ها به این والت', callback: () => this.guard(() => this.pull()) });
 
     const put = (id: string, name: string, text: (selected: string) => string) => this.addCommand({ id, name, editorCallback: ed => ed.replaceSelection(text(ed.getSelection())) });
     put('terminal', 'درج پنجره‌ی ترمینال', t => '```terminal title="terminal"\n' + (t || '$ ') + '\n```\n');
@@ -74,17 +75,28 @@ export default class Publisher extends Plugin {
     await this.app.fileManager.processFrontMatter(file, m => { m.title ??= file.basename; m.slug ??= ''; m.summary ??= ''; m.categories ??= []; m.tags ??= []; m.cover ??= ''; });
   }
 
+  /** برگه: صفحه‌ی ثابتی مثل «درباره». سرور فقط از ویراستار می‌پذیرد. */
+  async pageProperties(file: TFile) {
+    await this.app.fileManager.processFrontMatter(file, m => { m.title ??= file.basename; m.slug ??= ''; m.type = 'page'; m.summary ??= ''; });
+  }
+
   async pull() {
-    const { posts } = await this.call('list', {}), dir = 'pcworms', { vault } = this.app;
+    const { posts, pages = [] } = await this.call('list', {}), dir = 'pcworms';
+    const n = await this.bring(dir, posts), m = pages.length ? await this.bring(`${dir}/pages`, pages) : 0;
+    new Notice(`${n} نوشته‌ی تازه${pages.length ? ` و ${m} برگه‌ی تازه` : ''} در پوشه‌ی ${dir} گذاشته شد.`);
+  }
+
+  private async bring(dir: string, list: { slug: string }[]) {
+    const { vault } = this.app;
     let n = 0;
     if (!vault.getAbstractFileByPath(dir)) await vault.createFolder(dir);
-    for (const p of posts) {
-      const path = `${dir}/${p.slug.replace(/[\\/:*?"<>|#^\[\]]/g, '-')}.md`;
+    for (const { slug } of list) {
+      const path = `${dir}/${slug.replace(/[\\/:*?"<>|#^\[\]]/g, '-')}.md`;
       if (vault.getAbstractFileByPath(path)) continue;   // فایل موجود هرگز بازنویسی نمی‌شود
-      await vault.create(path, (await this.call('pull', { slug: p.slug })).markdown);
+      await vault.create(path, (await this.call('pull', { slug })).markdown);
       n++;
     }
-    new Notice(`${n} نوشته‌ی تازه در پوشه‌ی ${dir} گذاشته شد.`);
+    return n;
   }
 
   private ask(heading: string, text: string, yes: string) { const a = new Ask(this.app, heading, text, yes); a.open(); return a.answer; }

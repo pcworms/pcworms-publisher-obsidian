@@ -17,7 +17,8 @@ export interface Calls {
   delete: [{ slug: string }, { message: string }];
   queue: [object, { items: QueueItem[] }];
   moderate: [{ id: string; verdict: 'approve' | 'reject' }, { message: string }];
-  list: [object, { posts: { slug: string }[] }];
+  /** `pages` فقط برای ویراستار پر است و موتورهای قدیمی آن را ندارند. */
+  list: [object, { posts: { slug: string }[]; pages?: { slug: string }[] }];
   pull: [{ slug: string }, { markdown: string }];
 }
 
