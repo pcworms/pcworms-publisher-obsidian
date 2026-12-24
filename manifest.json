@@ -1,0 +1,10 @@
+{
+  "id": "pcworms-publisher",
+  "name": "ناشر کرم‌های کامپیوتر",
+  "version": "1.0.0",
+  "minAppVersion": "1.4.4",
+  "description": "پیش‌نمایش، فرستادن و بازبینی نوشته‌های وبلاگ کرم‌های کامپیوتر از داخل Obsidian.",
+  "author": "کرم‌های کامپیوتر",
+  "authorUrl": "https://pcworms.ir",
+  "isDesktopOnly": false
+}

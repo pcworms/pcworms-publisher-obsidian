@@ -1,0 +1,16 @@
+{
+  "name": "pcworms-publisher",
+  "private": true,
+  "description": "افزونه‌ی Obsidian برای نوشتن در وبلاگ کرم‌های کامپیوتر",
+  "scripts": {
+    "dev": "node build.mjs --watch",
+    "build": "node build.mjs",
+    "check": "tsc",
+    "test": "node build.mjs && node --test test/*.test.js"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "obsidian": "1.16.0",
+    "typescript": "7.1.2"
+  }
+}

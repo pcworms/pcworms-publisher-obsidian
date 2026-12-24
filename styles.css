@@ -1,0 +1,5 @@
+.pcworms{direction:rtl;text-align:start}.pcworms input{direction:ltr}
+.pcworms-preview{width:min(1100px,94vw);height:90vh;direction:rtl}.pcworms-preview .modal-content{display:flex;flex-direction:column;height:100%}.pcworms-preview iframe{flex:1;border:0;border-radius:8px;background:#fff}
+.pcworms-warn{color:var(--text-error)}.pcworms-dim{color:var(--text-muted);font-size:.9em}
+.pcworms-item{padding:12px 0;border-bottom:1px solid var(--background-modifier-border)}.pcworms-item pre{white-space:pre-wrap;max-height:240px;overflow:auto;font-family:inherit}
+.pcworms-term{direction:ltr;text-align:left;background:#640000;color:#f3cfcc;border-radius:10px;padding:14px 16px}.pcworms-term .ps{color:#ffb3ad}.pcworms-term b{color:#fff;font-weight:400}

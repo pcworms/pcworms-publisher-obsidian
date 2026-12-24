@@ -1,0 +1,65 @@
+name: build
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pcworms-publisher
+          path: |
+            main.js
+            manifest.json
+            styles.css
+          if-no-files-found: error
+
+  # اگر version در manifest.json تازه باشد، همان فایل‌های آزموده‌شده Release می‌شوند.
+  # این مرحله جداست تا بسته‌های npm هیچ‌وقت کنار مجوز نوشتن اجرا نشوند.
+  release:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pcworms-publisher
+          path: pcworms-publisher
+      - run: |
+          version=$(jq -er .version pcworms-publisher/manifest.json)
+          if gh release view "$version" > /dev/null 2>&1; then
+            echo "نسخه‌ی $version قبلا منتشر شده است؛ برای انتشار تازه version را در manifest.json عوض کن." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          zip -r pcworms-publisher.zip pcworms-publisher
+          gh release create "$version" pcworms-publisher.zip pcworms-publisher/main.js pcworms-publisher/manifest.json pcworms-publisher/styles.css \
+            --target "$GITHUB_SHA" --title "$version" --generate-notes
+          echo "نسخه‌ی $version منتشر شد." >> "$GITHUB_STEP_SUMMARY"

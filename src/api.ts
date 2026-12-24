@@ -1,0 +1,40 @@
+import { requestUrl, type RequestUrlResponse } from 'obsidian';
+import { sign } from './sign';
+
+export interface Settings { site: string; key: string }
+export interface Asset { name: string; data: string }
+export interface Bundle { markdown: string; assets: Asset[] }
+
+export interface PreviewResult { html: string; slug: string; exists: boolean; unresolved: string[] }
+export interface PublishResult { message: string; slug: string; url?: string }
+export interface QueueItem { id: string; kind: string; name: string; on?: string; url?: string; text?: string }
+
+/** هر درخواست و پاسخش؛ همان کارهایی که `src/Api.php` می‌شناسد. */
+export interface Calls {
+  whoami: [object, { id: string; role: string }];
+  preview: [Bundle, PreviewResult];
+  publish: [Bundle & { update: boolean }, PublishResult];
+  delete: [{ slug: string }, { message: string }];
+  queue: [object, { items: QueueItem[] }];
+  moderate: [{ id: string; verdict: 'approve' | 'reject' }, { message: string }];
+  list: [object, { posts: { slug: string }[] }];
+  pull: [{ slug: string }, { markdown: string }];
+}
+
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+}
+
+export async function call<K extends keyof Calls>(s: Settings, what: K, data: Calls[K][0]): Promise<Calls[K][1]> {
+  const site = s.site.trim().replace(/\/+$/, ''), key = s.key.trim(), at = key.indexOf(':');
+  if (at < 1) throw new Error('کلید نویسندگی را در تنظیمات افزونه بگذار.');
+  if (!/^https:\/\//.test(site) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(site)) throw new Error('نشانی سایت باید https باشد.');
+  const body = JSON.stringify({ do: what, ...data });
+  let r: RequestUrlResponse;
+  try { r = await requestUrl({ url: site + '/api/', method: 'POST', contentType: 'application/json', body, headers: await sign(key.slice(at + 1), key.slice(0, at), body), throw: false }); }
+  catch { throw new Error('به سایت وصل نشد. اینترنت و نشانی سایت را بررسی کن.'); }
+  let j;
+  try { j = r.json; } catch { throw new Error(`پاسخ سایت خوانا نبود (${r.status}).`); }
+  if (r.status !== 200) throw new ApiError(j?.error || `خطای ${r.status}`, r.status);
+  return j;
+}
