@@ -11,6 +11,7 @@ function blog(answers) {
   const got = [];
   seen.notices.length = seen.modals.length = 0;
   seen.request = async o => {
+    if (!o.body) { got.push({ what: 'file', url: o.url, headers: o.headers }); return { status: 200, arrayBuffer: Buffer.from('از سایت') }; }
     const h = o.headers, digest = createHash('sha256').update(o.body).digest('hex');
     const want = createHmac('sha256', KEY.slice(4)).update(`worm1\n${h['X-Worm-User']}\n${h['X-Worm-Time']}\n${h['X-Worm-Nonce']}\n${digest}`).digest('hex');
     assert.equal(h['X-Worm-Sign'], want, 'امضا');
@@ -29,10 +30,12 @@ async function open({ files = [], fm, embeds = [], saved = { site: SITE, key: KE
     vault: {
       read: async f => f.data, readBinary: async f => f.data, createFolder: async p => byPath.set(p, {}),
       getAbstractFileByPath: p => byPath.get(p) ?? null, create: async (p, d) => byPath.set(p, new TFile(p, d)),
+      createBinary: async (p, d) => { assert.ok(!byPath.has(p), 'فایل والت بازنویسی شد'); const f = new TFile(p, Buffer.from(d)); byPath.set(p, f); files.push(f); return f; },
+      process: async (f, fn) => { f.data = fn(f.data); }, getResourcePath: f => 'app://' + f.path,
     },
-    workspace: { getActiveFile: () => state.active ?? null },
-    metadataCache: { getFileCache: () => ({ frontmatter: state.fm, embeds: embeds.map(link => ({ link })) }), getFirstLinkpathDest: n => files.find(f => f.path === n || f.name === n) ?? null },
-    fileManager: { processFrontMatter: async (_, cb) => { cb(state.fm ??= {}); } },
+    workspace: { getActiveFile: () => state.active ?? null, getActiveViewOfType: () => state.view ?? null, on: (what, f) => { state[what] = f; } },
+    metadataCache: { getFileCache: () => ({ frontmatter: state.fm, embeds: embeds.map(link => ({ link })) }), getFirstLinkpathDest: n => files.find(f => f.path === n || f.path.endsWith('/' + n)) ?? null, fileToLinktext: f => f.name },
+    fileManager: { processFrontMatter: async (_, cb) => { cb(state.fm ??= {}); }, getAvailablePathForAttachment: async n => { let i = 0, p; do p = 'files/' + (i ? n.replace(/(\.\w+)$/, ` ${i}$1`) : n); while (byPath.has(p) && ++i); return p; } },
   };
   const p = new Publisher(app, saved);
   await p.onload();
@@ -84,7 +87,7 @@ test('پیش‌نمایش: عنوان و پیوست‌ها همراه یاددا
   const m = seen.modals[0], [frame] = m.contentEl.all('iframe');
   assert.equal(frame.attrs.sandbox, ''); assert.equal(frame.srcdoc, '<p>سلام</p>'); assert.match(m.contentEl.words, /گم‌شده/);
   m.button('فرستادن').click(); while (!state.fm.slug) await tick();
-  assert.deepEqual(got.map(g => g.what), ['preview', 'publish']);
+  assert.deepEqual(got.map(g => g.what), ['preview', 'media', 'publish']);
 });
 
 test('دو پیوست هم‌نام و پیوست سنگین فرستاده نمی‌شوند', async () => {
@@ -172,6 +175,104 @@ test('تنظیمات ذخیره می‌شود و کلید پنهان است', as
   assert.equal(site.inputs[0].value, 'https://pcworms.ir'); assert.equal(key.inputs[0].inputEl.type, 'password');
   site.inputs[0].type(SITE); key.inputs[0].type(KEY); await tick(); assert.deepEqual(p.saved, { site: SITE, key: KEY });
   probe.buttons[0].click(); while (!seen.notices.length) await tick(); assert.match(seen.notices[0], /ali، ویراستار/);
+});
+
+/** پنجره‌ی انتخاب فایل: هر بار همین عکس‌ها را می‌دهد. */
+function chooser(...files) {
+  globalThis.document = { createElement: () => ({ files, addEventListener() {}, click() { this.onchange(); } }) };
+}
+const photo = (name, text = name, type = 'image/png') => ({ name, type, arrayBuffer: async () => new Uint8Array(Buffer.from(text)).buffer });
+const row = (m, t) => m.contentEl.all('setting').find(s => s.text === t);
+
+test('عوض کردن تصویر: همه‌جای متن، با زیرنویس، بدون دست زدن به کد و فایل قبلی', async () => {
+  blog({ media: { found: {} } }); chooser(photo('تازه (۱).png'));
+  const old = new TFile('files/قدیمی.png', Buffer.from('a')), note = new TFile('n.md', '![[قدیمی.png|زیرنویس]]\n\n```md\n![[قدیمی.png]]\n```\n![x](%D9%82%D8%AF%DB%8C%D9%85%DB%8C.png "t") ![[دیگر.png]]');
+  const { p, state, byPath } = await open({ files: [old, note], fm: { cover: '[[قدیمی.png]]' } });
+  state.active = note; p.ribbon.image(); const m = seen.modals.at(-1); while (!row(m, 'قدیمی.png')) await tick();
+  assert.match(row(m, 'قدیمی.png').words, /تصویر شاخص، در والت/); assert.match(row(m, 'دیگر.png').words, /پیدا نشد/);
+  row(m, 'قدیمی.png').buttons.find(b => b.text === 'عوض کردن').click(); while (!row(m, 'تازه (۱).png')) await tick();
+  assert.equal(note.data, '![[تازه (۱).png|زیرنویس]]\n\n```md\n![[قدیمی.png]]\n```\n![x](' + encodeURI('تازه ') + '%28' + encodeURI('۱') + '%29.png "t") ![[دیگر.png]]');
+  assert.equal(state.fm.cover, '[[تازه (۱).png]]'); assert.ok(byPath.has('files/تازه (۱).png')); assert.equal(old.data.toString(), 'a');
+  row(m, 'دیگر.png').buttons.find(b => b.text === 'روی کارت').click(); while (state.fm.cover !== '[[دیگر.png]]') await tick();
+});
+
+test('تصویر سایت به والت می‌آید و همان پیوند کار می‌کند', async () => {
+  const note = new TFile('pcworms/x.md', '![[2024/12/a.png]]\n![[2024/12/b.png]] ![[../../c.png]]');
+  const got = blog({ media: d => ({ found: Object.fromEntries(d.links.map(l => [l, '/media/' + l + '?v=1'])) }) });
+  const { p, byPath } = await open({ files: [note], fm: { slug: 'x' } });
+  p.app.workspace.getActiveFile = () => note; p.commands.images.checkCallback(false);
+  const m = seen.modals.at(-1); while (!m.button('همه را به والت بیاور')) await tick();
+  assert.equal(m.contentEl.all('img')[0].attrs.src, SITE + '/media/2024/12/a.png?v=1');
+  m.button('همه را به والت بیاور').click(); while (m.button('همه را به والت بیاور')) await tick();
+  assert.ok(byPath.has('pcworms/media/2024/12/a.png') && byPath.has('pcworms/media/2024/12/b.png') && byPath.has('pcworms/media/c.png'), 'از پوشه بیرون نزند');
+  const file = got.find(g => g.what === 'file'); assert.equal(file.url, SITE + '/media/2024/12/a.png?v=1'); assert.equal(file.headers, undefined, 'امضا با تصویر نمی‌رود');
+});
+
+test('تصویر گم‌شده و نوع ناشناخته پیش از انتشار گفته می‌شود', async () => {
+  const note = new TFile('n.md', '![[نیست.png]] ![[2024/12/a.png]]');
+  const got = blog({ media: { found: { '2024/12/a.png': '/media/a.png' } }, publish: { slug: 'n', message: 'رسید' } });
+  const { p } = await open({ files: [note] });
+  let go = p.publish(note); while (!seen.modals.length) await tick();
+  assert.match(seen.modals[0].contentEl.words, /نیست\.png/); assert.doesNotMatch(seen.modals[0].contentEl.words, /a\.png/);
+  seen.modals.pop().button('نه').click(); await go; assert.ok(!got.some(g => g.what === 'publish'));
+  go = p.publish(note); while (!seen.modals.length) await tick(); seen.modals.pop().button('بدون آن‌ها بفرست').click(); await go; assert.equal(got.at(-1).what, 'publish'); assert.ok(!('missing' in got.at(-1).data));
+  const old = blog({ media: { status: 400, error: 'کار ناشناخته' }, publish: { slug: 'n', message: 'رسید' } }); await p.publish(note); assert.equal(old.at(-1).what, 'publish', 'موتور قدیمی سایت هم کار می‌کند');
+  const heic = new TFile('n2.md', '![[IMG_1.HEIC]]'); await assert.rejects((await open({ files: [heic, new TFile('IMG_1.HEIC', Buffer.from('x'))] })).p.publish(heic), /نشان نمی‌دهد: IMG_1/);
+});
+
+test('عکس بزرگ پیش از فرستادن کوچک می‌شود و فایل والت همان می‌ماند', async () => {
+  const big = new TFile('files/a.JPG', Buffer.alloc(3e6, 1)), note = new TFile('n.md', '![[files/a.JPG]]'), got = blog({ publish: { slug: 'n', message: 'x' } }); let size;
+  globalThis.createImageBitmap = async () => ({ width: 3600, height: 2400 });
+  globalThis.OffscreenCanvas = class { constructor(w, h) { size = [w, h]; } getContext() { return { fillRect() {}, drawImage() {} }; } async convertToBlob({ type }) { return new Blob(['کوچک'], { type }); } };
+  try { await (await open({ files: [big, note] })).p.publish(note); } finally { delete globalThis.createImageBitmap; delete globalThis.OffscreenCanvas; }
+  assert.deepEqual(size, [1800, 1200]); assert.deepEqual(got[0].data.assets, [{ name: 'a.JPG', path: 'files/a.JPG', data: Buffer.from('کوچک').toString('base64') }]); assert.equal(big.data.length, 3e6);
+});
+
+test('گذاشتن تصویر: در پاراگراف خودش، نه وسط جمله', async () => {
+  blog({}); chooser(photo('a.png'), photo('b.png')); const note = new TFile('n.md', '');
+  const { p, byPath } = await open({ files: [note] });
+  const put = async t => { const ed = editor(t), n = byPath.size; p.commands.image.editorCallback(ed, { file: note }); while (byPath.size < n + 2) await tick(); await tick(); await tick(); return ed.getValue(); };
+  assert.equal(await put('یک |دو\nسه'), 'یک دو\n\n![[a.png]]\n\n![[b.png]]\n\nسه');
+  assert.equal(await put('یک\n|\nدو'), 'یک\n\n![[a 1.png]]\n\n![[b 1.png]]\n\nدو');
+  assert.equal(await put('---\nti|tle: x\n---\nیک'), '---\ntitle: x\n---\n\n![[a 2.png]]\n\n![[b 2.png]]\n\nیک');
+  chooser(photo('x.heic', 'x', 'image/heic')); const ed = editor('یک|'), n = seen.notices.length; p.commands.image.editorCallback(ed, { file: note }); while (seen.notices.length === n) await tick(); assert.match(seen.notices.at(-1), /JPG یا PNG/); assert.equal(ed.getValue(), 'یک');
+});
+
+/** ویرایشگر ساختگی: مثل Obsidian همه‌ی تغییرها را روی متن اول حساب می‌کند. | جای مکان‌نماست. */
+function editor(marked) {
+  const at = marked.indexOf('|'), pos = n => { const l = text.slice(0, n).split('\n'); return { line: l.length - 1, ch: l.at(-1).length }; };
+  let text = marked.replace('|', '');
+  const off = ({ line, ch }) => { const l = text.split('\n'); assert.ok(line >= 0 && line < l.length && ch >= 0 && ch <= l[line].length, `جای بیرون از متن ${line}:${ch}`); return l.slice(0, line).reduce((n, x) => n + x.length + 1, 0) + ch; };
+  return {
+    getValue: () => text, getCursor: () => pos(at),
+    replaceRange(t, from, to = from) { text = text.slice(0, off(from)) + t + text.slice(off(to)); },
+    transaction({ changes }) {
+      const c = changes.map(x => ({ a: off(x.from), b: off(x.to ?? x.from), t: x.text })).sort((x, y) => x.a - y.a || x.b - y.b);
+      for (let i = 1; i < c.length; i++) assert.ok(c[i].a >= c[i - 1].b, 'تغییرها روی هم افتادند');
+      for (const x of c.reverse()) text = text.slice(0, x.a) + x.t + text.slice(x.b);
+    },
+  };
+}
+
+test('ادامه‌ی مطلب هیچ جمله‌ای را نصف نمی‌کند و همیشه یکی است', async () => {
+  blog({}); const { p, state } = await open(), put = t => { const ed = editor(t); p.commands.more.editorCallback(ed); return ed.getValue(); }, M = '%%more%%';
+  for (const [from, to, why] of [
+    ['یک\n|\nدو', `یک\n\n${M}\n\nدو`, 'سطر خالی'],
+    ['یک\n\n|\n\nدو', `یک\n\n${M}\n\nدو`, 'میان دو سطر خالی'],
+    ['یک|', `یک\n\n${M}`, 'آخر متن'],
+    ['سطر |اول\nسطر دوم\n\nدو', `سطر اول\nسطر دوم\n\n${M}\n\nدو`, 'وسط پاراگراف'],
+    ['یک\n\n|دو', `یک\n\n${M}\n\nدو`, 'سر پاراگراف'],
+    ['---\ntitle: x\n---\n|یک\n\nدو', `---\ntitle: x\n---\nیک\n\n${M}\n\nدو`, 'سر اولین پاراگراف'],
+    ['یک\n\n```js\na\n|\nb\n```\nدو', `یک\n\n\`\`\`js\na\n\nb\n\`\`\`\n\n${M}\n\nدو`, 'وسط کد'],
+    ['یک|\n```js\na\n\nb\n```', `یک\n\n${M}\n\n\`\`\`js\na\n\nb\n\`\`\``, 'چسبیده به کد'],
+    [`یک\n\n${M}\n\nدو|\n\nسه`, `یک\n\nدو\n\n${M}\n\nسه`, 'جابه‌جا شدن رو به پایین'],
+    ['یک|\n\nدو\n\n<!--more-->', `یک\n\n${M}\n\nدو\n`, 'جابه‌جا شدن رو به بالا'],
+    [`یک\n${M}\n|\nدو`, `یک\n\n${M}\n\nدو`, 'زیر نشانه‌ی قبلی'],
+  ]) assert.equal(put(from), to, why);
+  for (const same of ['---\nti|tle: x\n---\nیک', `یک\n\n%%mo|re%%\n\nدو`, '|\n\nیک']) assert.equal(put(same), same.replace('|', ''));
+  assert.match(seen.notices.at(-1), /اول چند خط/);
+  const items = []; state['editor-menu']({ addItem: f => { const i = { setTitle(t) { this.t = t; return this; }, setIcon() { return this; }, onClick(g) { this.g = g; return this; } }; f(i); items.push(i); } }, editor('یک|'), { file: new TFile('n.md', '') });
+  assert.match(items[0].t, /ادامه‌ی مطلب/); assert.equal(items.length, 3);
 });
 
 test('ابزارهای درج و بلوک ترمینال', async () => {

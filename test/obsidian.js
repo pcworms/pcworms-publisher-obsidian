@@ -25,6 +25,7 @@ class Setting {
 class TFile {
   constructor(p, data) { this.path = p; this.name = path.basename(p); this.extension = p.split('.').pop(); this.basename = this.name.replace(/\.\w+$/, ''); this.data = data; this.stat = { size: data.length }; }
 }
+class MarkdownView {}
 class Modal {
   constructor(app) { this.app = app; this.contentEl = new El(); this.titleEl = new El(); this.modalEl = new El(); }
   open() { seen.modals.push(this); this.onOpen(); }
@@ -38,11 +39,12 @@ class Plugin {
   addSettingTab(t) { this.tab = t; }
   addRibbonIcon(icon, _, f) { (this.ribbon ??= {})[icon] = f; }
   addCommand(c) { this.commands[c.id] = c; }
+  registerEvent() {}
   registerMarkdownCodeBlockProcessor(lang, f) { this.blocks[lang] = f; }
 }
 const seen = { notices: [], modals: [], request: null };
 const stub = {
-  Plugin, Modal, Setting, TFile,
+  Plugin, Modal, Setting, TFile, MarkdownView,
   PluginSettingTab: class { constructor(app) { this.app = app; this.containerEl = new El(); } },
   Notice: class { constructor(m) { seen.notices.push(m); } setMessage(m) { seen.progress = m; } hide() { seen.hidden = true; } },
   arrayBufferToBase64: b => Buffer.from(b).toString('base64'),

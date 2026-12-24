@@ -2,7 +2,8 @@ import { requestUrl, type RequestUrlResponse } from 'obsidian';
 import { sign } from './sign';
 
 export interface Settings { site: string; key: string }
-export interface Asset { name: string; data: string }
+/** `path` پیوندی است که در متن پوشه هم دارد؛ سایت با آن می‌فهمد همان تصویر قبلی است یا عوض شده. */
+export interface Asset { name: string; path?: string; data: string }
 export interface Bundle { markdown: string; assets: Asset[] }
 
 export interface PreviewResult { html: string; slug: string; exists: boolean; unresolved: string[] }
@@ -20,6 +21,8 @@ export interface Calls {
   /** `pages` فقط برای ویراستار پر است و موتورهای قدیمی آن را ندارند. */
   list: [object, { posts: { slug: string }[]; pages?: { slug: string }[] }];
   pull: [{ slug: string }, { markdown: string }];
+  /** پیوند داخل یادداشت => نشانی روی سایت؛ موتورهای پیش از «تصویرهای یادداشت» این کار را ندارند. */
+  media: [{ slug: string; links: string[] }, { found: Record<string, string> }];
 }
 
 export class ApiError extends Error {

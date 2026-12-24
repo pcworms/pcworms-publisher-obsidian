@@ -1,6 +1,8 @@
-import { Notice, Plugin, type TFile } from 'obsidian';
+import { MarkdownView, Notice, Plugin, type TFile } from 'obsidian';
 import { ApiError, call, type Calls, type PublishResult, type Settings } from './api';
+import { Images, putImage } from './images';
 import { Ask, Preview, Queue } from './modals';
+import { putMore } from './more';
 import { bundle, frontmatter } from './note';
 import { Tab } from './settings';
 
@@ -19,11 +21,13 @@ export default class Publisher extends Plugin {
     });
     this.addRibbonIcon('send', 'پیش‌نمایش برای وبلاگ', () => { const f = current(); if (f) void this.guard(() => this.preview(f)); else new Notice('اول یک یادداشت باز کن.'); });
     this.addRibbonIcon('download', 'آوردن نوشته‌ها و برگه‌ها از وبلاگ', () => void this.guard(() => this.pull()));
+    this.addRibbonIcon('image', 'تصویرهای این یادداشت', () => { const f = current(); if (f) new Images(this.app, this, f).open(); else new Notice('اول یک یادداشت باز کن.'); });
     note('preview', 'پیش‌نمایش این یادداشت', f => this.preview(f));
     note('publish', 'فرستادن این یادداشت', f => this.publish(f));
     note('unpublish', 'برداشتن این یادداشت از سایت', f => this.unpublish(f));
     note('properties', 'افزودن مشخصات نوشته', f => this.properties(f));
     note('page', 'افزودن مشخصات برگه', f => this.pageProperties(f));
+    note('images', 'تصویرهای این یادداشت', async f => new Images(this.app, this, f).open());
     this.addCommand({ id: 'queue', name: 'صف بازبینی', callback: () => new Queue(this.app, this).open() });
     this.addCommand({ id: 'pull', name: 'آوردن نوشته‌ها و برگه‌ها به این والت', callback: () => this.guard(() => this.pull()) });
 
@@ -31,6 +35,15 @@ export default class Publisher extends Plugin {
     put('terminal', 'درج پنجره‌ی ترمینال', t => '```terminal title="terminal"\n' + (t || '$ ') + '\n```\n');
     put('code', 'درج کد با عنوان و خط برجسته', t => '```python title="main.py" {1}\n' + t + '\n```\n');
     put('tip', 'درج جعبه‌ی نکته', t => '> [!tip] نکته\n> ' + t.split('\n').join('\n> ') + '\n');
+
+    this.addCommand({ id: 'more', name: 'گذاشتن «ادامه‌ی مطلب» اینجا', icon: 'scissors', editorCallback: putMore });
+    this.addCommand({ id: 'image', name: 'گذاشتن تصویر از کامپیوتر', icon: 'image-plus', editorCallback: (ed, { file }) => { if (file) void this.guard(() => putImage(this.app, ed, file)); } });
+    this.registerEvent(this.app.workspace.on('editor-menu', (menu, ed, { file }) => {
+      menu.addItem(i => i.setTitle('گذاشتن «ادامه‌ی مطلب» اینجا').setIcon('scissors').onClick(() => putMore(ed)));
+      if (!file) return;
+      menu.addItem(i => i.setTitle('گذاشتن تصویر از کامپیوتر').setIcon('image-plus').onClick(() => void this.guard(() => putImage(this.app, ed, file))));
+      menu.addItem(i => i.setTitle('تصویرهای این یادداشت').setIcon('image').onClick(() => new Images(this.app, this, file).open()));
+    }));
 
     // نمایش بلوک terminal داخل خود Obsidian، شبیه سایت
     this.registerMarkdownCodeBlockProcessor('terminal', (src, el) => {
@@ -46,14 +59,29 @@ export default class Publisher extends Plugin {
 
   call<K extends keyof Calls>(what: K, data: Calls[K][0]) { return call(this.s, what, data); }
 
+  /** چیزی که همین حالا نوشته شده هم روی دیسک برود، پیش از آنکه از دیسک بخوانیم. */
+  async save(file: TFile) { const v = this.app.workspace.getActiveViewOfType(MarkdownView); if (v?.file === file) await v.save(); }
+
+  absolute(url: string) { return url.startsWith('/') ? this.s.site.trim().replace(/\/+$/, '') + url : url; }
+
+  /** تصویرهایی که در والت نیستند ولی سایت دارد. null یعنی سایت هنوز این پرسش را نمی‌شناسد. */
+  async found(file: TFile, links: string[]) {
+    try { return (await this.call('media', { slug: String(frontmatter(this.app, file).slug || file.basename), links })).found; }
+    catch (e) { if (e instanceof ApiError && e.status === 400) return null; throw e; }
+  }
+
   async preview(file: TFile) {
     new Notice('در حال پخت پیش‌نمایش…');
-    const r = await this.call('preview', await bundle(this.app, file));
+    await this.save(file);
+    const { missing: _, ...b } = await bundle(this.app, file), r = await this.call('preview', b);
     new Preview(this.app, r, () => void this.guard(() => this.publish(file))).open();
   }
 
   async publish(file: TFile) {
-    const b = await bundle(this.app, file);
+    await this.save(file);
+    const { missing, ...b } = await bundle(this.app, file), had = missing.length ? await this.found(file, missing) : null;
+    const lost = had ? missing.filter(l => !had[l]) : [];
+    if (lost.length && !await this.ask('این تصویرها پیدا نشدند', `نه در والت هستند و نه روی سایت: ${lost.join('، ')}`, 'بدون آن‌ها بفرست')) return;
     let r: PublishResult;
     try { r = await this.call('publish', { update: !!frontmatter(this.app, file).published, ...b }); }
     catch (e) {
