@@ -21,19 +21,43 @@ export class Ask extends Modal {
   override onClose() { this.done(false); }
 }
 
+/** پرسیدن یک خط متن. بستن پنجره یعنی منصرف شدن و جواب خالی است. */
+export class Line extends Modal {
+  private done!: (text: string) => void;
+  readonly answer = new Promise<string>(r => { this.done = r; });
+
+  constructor(app: App, private heading: string, private label: string, private yes: string) { super(app); }
+
+  override onOpen() {
+    let text = '';
+    const go = () => { if (!text.trim()) return; this.done(text.trim()); this.close(); };
+    this.contentEl.addClass('pcworms');
+    this.titleEl.setText(this.heading);
+    new Setting(this.contentEl).setClass('pcworms-line').setName(this.label).addText(t => {
+      t.onChange(v => { text = v; });
+      t.inputEl.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); go(); } });
+      t.inputEl.focus();
+    });
+    new Setting(this.contentEl).addButton(b => b.setButtonText(this.yes).setCta().onClick(go));
+  }
+
+  override onClose() { this.done(''); this.contentEl.empty(); }
+}
+
 export class Preview extends Modal {
-  constructor(app: App, readonly r: PreviewResult, private send: () => void) { super(app); }
+  constructor(app: App, readonly r: PreviewResult & { plain: boolean }, private send: () => void, private draft = false) { super(app); }
 
   override onOpen() {
     this.modalEl.addClass('pcworms-preview');
     this.titleEl.setText('پیش‌نمایش');
     if (this.r.unresolved.length) this.contentEl.createEl('p', { cls: 'pcworms-warn', text: 'این‌ها روی سایت پیدا نشدند و بدون پیوند می‌آیند: ' + this.r.unresolved.join('، ') });
+    if (this.r.plain) this.contentEl.createEl('p', { cls: 'pcworms-warn', text: 'ظاهر سایت بار نشد؛ متن درست است ولی ساده دیده می‌شود.' });
     const f = this.contentEl.createEl('iframe');
     f.setAttribute('sandbox', '');   // صفحه‌ی پیش‌نمایش هیچ اسکریپتی اجرا نمی‌کند
     f.srcdoc = this.r.html;
     new Setting(this.contentEl)
-      .setName(this.r.exists ? 'نوشته‌ای با این نامک هست؛ همان به‌روز می‌شود.' : 'نشانی: /' + this.r.slug + '/')
-      .addButton(b => b.setButtonText('فرستادن').setCta().onClick(() => { this.close(); this.send(); }));
+      .setName(this.draft ? 'draft: true دارد؛ روی سایت دیده نمی‌شود.' : this.r.exists ? 'نوشته‌ای با این نامک هست؛ همان به‌روز می‌شود.' : 'نشانی: /' + this.r.slug + '/')
+      .addButton(b => b.setButtonText(this.draft ? 'فرستادن پیش‌نویس' : 'فرستادن').setCta().onClick(() => { this.close(); this.send(); }));
   }
 
   override onClose() { this.contentEl.empty(); }

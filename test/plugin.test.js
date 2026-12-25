@@ -1,7 +1,7 @@
 // روی خود main.js ساخته‌شده اجرا می‌شود، نه روی src؛ یعنی همان فایلی که نصب خواهد شد.
 const test = require('node:test'), assert = require('node:assert/strict'), fs = require('node:fs');
 const { createHash, createHmac } = require('node:crypto');
-const { seen, El, TFile, Publisher } = require('./obsidian.js');
+const { seen, El, TFile, MarkdownView, Publisher } = require('./obsidian.js');
 
 const KEY = 'ali:s3cret-کلید', SITE = 'https://blog.test';
 const tick = () => new Promise(r => setImmediate(r));
@@ -11,7 +11,7 @@ function blog(answers) {
   const got = [];
   seen.notices.length = seen.modals.length = 0;
   seen.request = async o => {
-    if (!o.body) { got.push({ what: 'file', url: o.url, headers: o.headers }); return { status: 200, arrayBuffer: Buffer.from('از سایت') }; }
+    if (!o.body) { got.push({ what: 'file', url: o.url, headers: o.headers }); const f = answers.files?.[o.url]; return { status: answers.files && f === undefined ? 404 : 200, text: f, arrayBuffer: Buffer.from(f ?? 'از سایت') }; }
     const h = o.headers, digest = createHash('sha256').update(o.body).digest('hex');
     const want = createHmac('sha256', KEY.slice(4)).update(`worm1\n${h['X-Worm-User']}\n${h['X-Worm-Time']}\n${h['X-Worm-Nonce']}\n${digest}`).digest('hex');
     assert.equal(h['X-Worm-Sign'], want, 'امضا');
@@ -19,7 +19,7 @@ function blog(answers) {
     const { do: what, ...data } = JSON.parse(o.body);
     got.push({ what, data, url: o.url, nonce: h['X-Worm-Nonce'], time: +h['X-Worm-Time'] });
     const a = typeof answers[what] === 'function' ? answers[what](data) : answers[what];
-    return { status: a?.status ?? 200, get json() { return JSON.parse(a?.raw ?? JSON.stringify(a ?? {})); } };
+    return { status: typeof a?.status === 'number' ? a.status : 200, get json() { return JSON.parse(a?.raw ?? JSON.stringify(a ?? {})); } };
   };
   return got;
 }
@@ -29,11 +29,11 @@ async function open({ files = [], fm, embeds = [], saved = { site: SITE, key: KE
   const app = {
     vault: {
       read: async f => f.data, readBinary: async f => f.data, createFolder: async p => byPath.set(p, {}),
-      getAbstractFileByPath: p => byPath.get(p) ?? null, create: async (p, d) => byPath.set(p, new TFile(p, d)),
+      getAbstractFileByPath: p => byPath.get(p) ?? null, create: async (p, d) => { const f = new TFile(p, d); byPath.set(p, f); return f; },
       createBinary: async (p, d) => { assert.ok(!byPath.has(p), 'فایل والت بازنویسی شد'); const f = new TFile(p, Buffer.from(d)); byPath.set(p, f); files.push(f); return f; },
       process: async (f, fn) => { f.data = fn(f.data); }, getResourcePath: f => 'app://' + f.path,
     },
-    workspace: { getActiveFile: () => state.active ?? null, getActiveViewOfType: () => state.view ?? null, on: (what, f) => { state[what] = f; } },
+    workspace: { getActiveFile: () => state.active ?? null, getActiveViewOfType: () => state.view ?? null, on: (what, f) => { state[what] = f; }, getLeaf: () => state.leaf },
     metadataCache: { getFileCache: () => ({ frontmatter: state.fm, embeds: embeds.map(link => ({ link })) }), getFirstLinkpathDest: n => files.find(f => f.path === n || f.path.endsWith('/' + n)) ?? null, fileToLinktext: f => f.name },
     fileManager: { processFrontMatter: async (_, cb) => { cb(state.fm ??= {}); }, getAvailablePathForAttachment: async n => { let i = 0, p; do p = 'files/' + (i ? n.replace(/(\.\w+)$/, ` ${i}$1`) : n); while (byPath.has(p) && ++i); return p; } },
   };
@@ -90,6 +90,32 @@ test('پیش‌نمایش: عنوان و پیوست‌ها همراه یاددا
   assert.deepEqual(got.map(g => g.what), ['preview', 'media', 'publish']);
 });
 
+test('پیش‌نمایش: استایل و فونت سایت داخل صفحه می‌آید و پیوندها صفحه را عوض نمی‌کنند', async () => {
+  const note = new TFile('n.md', 'متن'), page = host => `<!doctype html><base href="${host}/"><link rel="stylesheet" href="${host}/assets/style.css"><body><a href="#fn-1">۱</a><a href="/x/">x</a></body>`;
+  const show = async (host, files) => { const got = blog({ preview: { html: page(host), slug: 'n', exists: false, unresolved: [] }, files }), { p } = await open(); await p.preview(note); const m = seen.modals.pop(); return { got, m, html: m.contentEl.all('iframe')[0].srcdoc }; };
+  const css = '@font-face{src:url(fonts/a.woff) format("woff")}@font-face{src:url("fonts/b.woff")}i{background:url(img/c.png)}b{background:url("data:image/svg+xml,%3Csvg%3E")}u::after{content:"</style>$&"}';
+  let r = await show('https://a.test', { 'https://a.test/assets/style.css': css, 'https://a.test/assets/fonts/a.woff': 'فونت' });
+  assert.ok(!r.html.includes('<link') && !r.html.includes('</style>$&'), 'Obsidian جلوی <link> را می‌گیرد');
+  assert.ok(r.html.includes(`url(data:font/woff;base64,${Buffer.from('فونت').toString('base64')})`)); assert.ok(r.html.includes('url("https://a.test/assets/fonts/b.woff")'), 'فونتی که نرسید'); assert.ok(r.html.includes('url(https://a.test/assets/img/c.png)')); assert.ok(r.html.includes('url("data:image/svg+xml,%3Csvg%3E")') && r.html.includes('<\\/style>$&'));
+  assert.match(r.html, /<base target="_blank" href/); assert.match(r.html, /<a target="_self" href="about:srcdoc#fn-1">/); assert.match(r.html, /<a href="\/x\/">/); assert.doesNotMatch(r.m.contentEl.words, /ساده/);
+  assert.deepEqual((await show('https://a.test', {})).got.map(g => g.what), ['preview'], 'بار دوم از حافظه');
+  r = await show('https://b.test', {}); assert.match(r.m.contentEl.words, /ظاهر سایت بار نشد/); assert.match(r.html, /<body>/);
+  r = await show('https://b.test', { 'https://b.test/assets/style.css': 'p{}' }); assert.ok(r.html.includes('<style>p{}</style>'), 'شکست به یاد نمی‌ماند');
+});
+
+test('نوشته‌ی جدید: عنوان می‌پرسد، قالب می‌گذارد و فایل موجود را بازنویسی نمی‌کند', async () => {
+  const got = blog({}), { p, state, byPath } = await open(), names = () => [...byPath.keys()], view = Object.assign(new MarkdownView(), { editor: { offsetToPos: n => n, setCursor(n) { this.at = n; }, focus() { this.focused = true; } } });
+  state.leaf = { view, async openFile(f, o) { this.file = f; this.mode = o.state.mode; } };
+  const make = async (title, how) => { p.commands.new.callback(); const m = seen.modals.pop(); m.input.type(title); how(m); await tick(); await tick(); };
+  await make('x', m => m.close()); await make('  ', m => m.button('بساز').click()); assert.deepEqual(names(), [], 'منصرف شد یا عنوان نداد');
+  await make(' C#: "یک" / دو؟ ', m => m.input.key('Enter')); assert.deepEqual(names(), ['pcworms', 'pcworms/C یک دو؟.md']);
+  const text = state.leaf.file.data; assert.ok(text.startsWith('---\ntitle: "C#: \\"یک\\" / دو؟"\nslug: ""\n')); assert.match(text, /\ndraft: false\n---\n/); assert.equal(text.match(/%%more%%/g).length, 1);
+  assert.deepEqual([state.leaf.mode, view.editor.focused], ['source', true]); assert.match(text.slice(view.editor.at), /^\n\n%%more%%/, 'مکان‌نما بالای نشانه');
+  assert.equal(text.replace(/^---[^]*?\n---\n/, '').replace(/%%more%%/, '').replace(/%%[^]*?%%/g, '').replace(/\s+/g, ' ').trim(), '## بخش اول ## جمع‌بندی', 'راهنماها همه یادداشت خصوصی‌اند');
+  await make('C# یک دو؟', m => m.button('بساز').click()); await make('../..', m => m.button('بساز').click()); assert.deepEqual(names().slice(2), ['pcworms/C یک دو؟ 2.md', 'pcworms/نوشته.md']); assert.equal(byPath.get('pcworms/C یک دو؟.md').data, text);
+  assert.equal(got.length, 0, 'چیزی به سایت فرستاده نمی‌شود');
+});
+
 test('دو پیوست هم‌نام و پیوست سنگین فرستاده نمی‌شوند', async () => {
   const note = new TFile('n.md', 'متن'), got = blog({});
   const a = new TFile('1/a.png', Buffer.from('1')), b = new TFile('2/A.png', Buffer.from('2'));
@@ -110,6 +136,31 @@ test('انتشار: جایگزینی نوشته‌ی قبلی اجازه می‌
   seen.modals.pop().button('به‌روز کن').click(); await go;
   assert.deepEqual(state.fm, { slug: 'نامک', published: url }); assert.match(seen.notices.at(-1), /نامک/);
   await p.publish(note); assert.equal(got.at(-1).data.update, true); assert.equal(got.length, 4, 'نوشته‌ی منتشرشده دوباره نمی‌پرسد');
+});
+
+test('پیش‌نویس: draft فرستاده می‌شود و یادداشت دیگر منتشرشده نیست', async () => {
+  const note = new TFile('n.md', 'متن'), url = SITE + '/n/', reply = { slug: 'n', status: 'draft', message: 'از سایت برداشته شد.' };
+  for (const draft of ['true', true, 'yes']) {
+    const got = blog({ publish: reply }), { p, state } = await open({ fm: { slug: 'n', published: url, draft } }); await p.publish(note);
+    assert.deepEqual([got[0].data.update, 'was' in got[0].data], [true, false]); assert.deepEqual(state.fm, { slug: 'n', draft });
+  }
+  const got = blog({ publish: { slug: 'n', status: 'published', url, message: 'منتشر شد.' } }), { p } = await open({ fm: { slug: 'n', published: url } }); await p.publish(note); assert.equal(got[0].data.was, 'published');
+});
+
+test('فرمان «برگرداندن به پیش‌نویس»', async () => {
+  const note = new TFile('n.md', 'متن'), url = SITE + '/n/', fm = { slug: 'n', published: url };
+  let got = blog({ publish: { slug: 'n', status: 'draft', message: 'از سایت برداشته شد.' } }), { p, state } = await open({ fm: { ...fm } });
+  let go = p.draft(note); while (!seen.modals.length) await tick(); seen.modals.pop().button('نه').click(); await go; assert.equal(got.length, 0); assert.deepEqual(state.fm, fm, 'منصرف شد');
+  go = p.draft(note); while (!seen.modals.length) await tick(); seen.modals.pop().button('پیش‌نویس کن').click(); await go; assert.deepEqual(state.fm, { slug: 'n', draft: true }); assert.equal(got.length, 1);
+  got = blog({ publish: { status: 400, error: 'این یادداشت draft: true دارد' } }); ({ p, state } = await open({ fm: { ...fm } }));
+  go = p.draft(note); while (!seen.modals.length) await tick(); seen.modals.pop().button('پیش‌نویس کن').click(); await assert.rejects(go, /draft/); assert.deepEqual(state.fm, fm, 'نرسید؛ یادداشت همان ماند');
+});
+
+test('نوشته‌ای که روی سایت پیش‌نویس شده بی‌پرسش دوباره منتشر نمی‌شود', async () => {
+  const note = new TFile('n.md', 'متن'), url = SITE + '/n/', got = blog({ publish: d => d.was ? { status: 409, error: '«x» الان روی سایت نیست و پیش‌نویس است. اگر بفرستی دوباره منتشر می‌شود.' } : { slug: 'n', status: 'published', url, message: 'منتشر شد.' } });
+  const { p } = await open({ fm: { slug: 'n', published: url } });
+  let go = p.publish(note); while (!seen.modals.length) await tick(); seen.modals.pop().button('نه').click(); assert.equal(await go, false); assert.equal(got.length, 1);
+  go = p.publish(note); while (!seen.modals.length) await tick(); seen.modals.pop().button('منتشر کن').click(); assert.equal(await go, true); assert.equal('was' in got.at(-1).data, false);
 });
 
 test('برداشتن از سایت تایید می‌خواهد و یادداشت را نگه می‌دارد', async () => {
@@ -240,11 +291,11 @@ test('گذاشتن تصویر: در پاراگراف خودش، نه وسط جم
 
 /** ویرایشگر ساختگی: مثل Obsidian همه‌ی تغییرها را روی متن اول حساب می‌کند. | جای مکان‌نماست. */
 function editor(marked) {
-  const at = marked.indexOf('|'), pos = n => { const l = text.slice(0, n).split('\n'); return { line: l.length - 1, ch: l.at(-1).length }; };
+  let at = marked.indexOf('|'); const pos = n => { const l = text.slice(0, n).split('\n'); return { line: l.length - 1, ch: l.at(-1).length }; };
   let text = marked.replace('|', '');
   const off = ({ line, ch }) => { const l = text.split('\n'); assert.ok(line >= 0 && line < l.length && ch >= 0 && ch <= l[line].length, `جای بیرون از متن ${line}:${ch}`); return l.slice(0, line).reduce((n, x) => n + x.length + 1, 0) + ch; };
   return {
-    getValue: () => text, getCursor: () => pos(at),
+    getValue: () => text, getCursor: () => pos(at), posToOffset: off, offsetToPos: pos, setCursor: p => { at = off(p); }, get marked() { return text.slice(0, at) + '|' + text.slice(at); },
     replaceRange(t, from, to = from) { text = text.slice(0, off(from)) + t + text.slice(off(to)); },
     transaction({ changes }) {
       const c = changes.map(x => ({ a: off(x.from), b: off(x.to ?? x.from), t: x.text })).sort((x, y) => x.a - y.a || x.b - y.b);
@@ -254,21 +305,32 @@ function editor(marked) {
   };
 }
 
-test('ادامه‌ی مطلب هیچ جمله‌ای را نصف نمی‌کند و همیشه یکی است', async () => {
+test('ادامه‌ی مطلب همان‌جا می‌آید که مکان‌نماست و همیشه یکی است', async () => {
   blog({}); const { p, state } = await open(), put = t => { const ed = editor(t); p.commands.more.editorCallback(ed); return ed.getValue(); }, M = '%%more%%';
   for (const [from, to, why] of [
     ['یک\n|\nدو', `یک\n\n${M}\n\nدو`, 'سطر خالی'],
     ['یک\n\n|\n\nدو', `یک\n\n${M}\n\nدو`, 'میان دو سطر خالی'],
-    ['یک|', `یک\n\n${M}`, 'آخر متن'],
-    ['سطر |اول\nسطر دوم\n\nدو', `سطر اول\nسطر دوم\n\n${M}\n\nدو`, 'وسط پاراگراف'],
+    ['یک|', `یک\n\n${M}\n`, 'آخر متن'],
+    ['جمله‌ی اول.| جمله‌ی دوم.\n\nدو', `جمله‌ی اول. ${M} جمله‌ی دوم.\n\nدو`, 'وسط پاراگراف'],
+    ['سطر او|ل\nسطر دوم\n\nدو', `سطر اول ${M}\nسطر دوم\n\nدو`, 'وسط کلمه'],
+    ['سطر اول\n|سطر دوم', `سطر اول ${M}\nسطر دوم`, 'سر سطر دوم پاراگراف'],
+    ['یک دو|\n\nسه', `یک دو\n\n${M}\n\nسه`, 'ته پاراگراف'],
+    ['- یک\n- د|و سه\n- چهار', `- یک\n- دو ${M} سه\n- چهار`, 'وسط فهرست'],
+    ['> یک| دو\n> سه', `> یک ${M} دو\n> سه`, 'وسط نقل قول'],
+    ['## عن|وان\nمتن', `## عنوان\n\n${M}\n\nمتن`, 'عنوان نصف نمی‌شود'],
+    [`یک %%more%% دو\n\nسه |چهار`, `یک دو\n\nسه ${M} چهار`, 'نشانه‌ی قبلی وسط پاراگراف بود'],
+    ['یک `%%more%%` دو\n\n```\n%%more%%\n```\n\nسه| چهار', `یک \`%%more%%\` دو\n\n\`\`\`\n%%more%%\n\`\`\`\n\nسه ${M} چهار`, 'نشانه‌ی داخل کد متن است'],
     ['یک\n\n|دو', `یک\n\n${M}\n\nدو`, 'سر پاراگراف'],
     ['---\ntitle: x\n---\n|یک\n\nدو', `---\ntitle: x\n---\nیک\n\n${M}\n\nدو`, 'سر اولین پاراگراف'],
     ['یک\n\n```js\na\n|\nb\n```\nدو', `یک\n\n\`\`\`js\na\n\nb\n\`\`\`\n\n${M}\n\nدو`, 'وسط کد'],
     ['یک|\n```js\na\n\nb\n```', `یک\n\n${M}\n\n\`\`\`js\na\n\nb\n\`\`\``, 'چسبیده به کد'],
     [`یک\n\n${M}\n\nدو|\n\nسه`, `یک\n\nدو\n\n${M}\n\nسه`, 'جابه‌جا شدن رو به پایین'],
-    ['یک|\n\nدو\n\n<!--more-->', `یک\n\n${M}\n\nدو\n`, 'جابه‌جا شدن رو به بالا'],
+    ['یک|\n\nدو\n\n<!--more-->', `یک\n\n${M}\n\nدو\n\n`, 'جابه‌جا شدن رو به بالا'],
     [`یک\n${M}\n|\nدو`, `یک\n\n${M}\n\nدو`, 'زیر نشانه‌ی قبلی'],
   ]) assert.equal(put(from), to, why);
+  const table = editor(''), T = '| الف | ب |\n|---|---|\n| ۱ | ۲ |'; let at = 4, text = T + '\nمتن'; Object.assign(table, { getValue: () => text, getCursor: () => 0, posToOffset: () => at, offsetToPos: n => n, setCursor() {}, transaction: ({ changes: [c] }) => { text = text.slice(0, c.from) + c.text + text.slice(c.to); } });
+  p.commands.more.editorCallback(table); assert.equal(text, `${T}\n\n${M}\n\nمتن`, 'جدول نصف نمی‌شود');
+  const ed = editor('یک| دو'); p.commands.more.editorCallback(ed); assert.equal(ed.marked, `یک ${M}| دو`, 'مکان‌نما بعد از نشانه');
   for (const same of ['---\nti|tle: x\n---\nیک', `یک\n\n%%mo|re%%\n\nدو`, '|\n\nیک']) assert.equal(put(same), same.replace('|', ''));
   assert.match(seen.notices.at(-1), /اول چند خط/);
   const items = []; state['editor-menu']({ addItem: f => { const i = { setTitle(t) { this.t = t; return this; }, setIcon() { return this; }, onClick(g) { this.g = g; return this; } }; f(i); items.push(i); } }, editor('یک|'), { file: new TFile('n.md', '') });

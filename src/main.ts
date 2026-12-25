@@ -1,9 +1,11 @@
 import { MarkdownView, Notice, Plugin, type TFile } from 'obsidian';
 import { ApiError, call, type Calls, type PublishResult, type Settings } from './api';
+import { dress } from './dress';
 import { Images, putImage } from './images';
 import { Ask, Preview, Queue } from './modals';
 import { putMore } from './more';
-import { bundle, frontmatter } from './note';
+import { newPost } from './new';
+import { bundle, frontmatter, isDraft } from './note';
 import { Tab } from './settings';
 
 export default class Publisher extends Plugin {
@@ -22,8 +24,10 @@ export default class Publisher extends Plugin {
     this.addRibbonIcon('send', 'پیش‌نمایش برای وبلاگ', () => { const f = current(); if (f) void this.guard(() => this.preview(f)); else new Notice('اول یک یادداشت باز کن.'); });
     this.addRibbonIcon('download', 'آوردن نوشته‌ها و برگه‌ها از وبلاگ', () => void this.guard(() => this.pull()));
     this.addRibbonIcon('image', 'تصویرهای این یادداشت', () => { const f = current(); if (f) new Images(this.app, this, f).open(); else new Notice('اول یک یادداشت باز کن.'); });
+    this.addCommand({ id: 'new', name: 'نوشته‌ی جدید', icon: 'file-plus', callback: () => this.guard(() => newPost(this.app)) });
     note('preview', 'پیش‌نمایش این یادداشت', f => this.preview(f));
-    note('publish', 'فرستادن این یادداشت', f => this.publish(f));
+    note('publish', 'فرستادن این یادداشت', async f => { await this.publish(f); });
+    note('draft', 'برگرداندن این یادداشت به پیش‌نویس', f => this.draft(f));
     note('unpublish', 'برداشتن این یادداشت از سایت', f => this.unpublish(f));
     note('properties', 'افزودن مشخصات نوشته', f => this.properties(f));
     note('page', 'افزودن مشخصات برگه', f => this.pageProperties(f));
@@ -74,23 +78,38 @@ export default class Publisher extends Plugin {
     new Notice('در حال پخت پیش‌نمایش…');
     await this.save(file);
     const { missing: _, ...b } = await bundle(this.app, file), r = await this.call('preview', b);
-    new Preview(this.app, r, () => void this.guard(() => this.publish(file))).open();
+    new Preview(this.app, { ...r, ...await dress(r.html) }, () => void this.guard(async () => { await this.publish(file); }), isDraft(frontmatter(this.app, file).draft)).open();
   }
 
-  async publish(file: TFile) {
+  /** @returns آیا فرستاده شد؛ نه یعنی کاربر در یکی از پرسش‌ها منصرف شد */
+  async publish(file: TFile, draft = isDraft(frontmatter(this.app, file).draft)): Promise<boolean> {
     await this.save(file);
     const { missing, ...b } = await bundle(this.app, file), had = missing.length ? await this.found(file, missing) : null;
     const lost = had ? missing.filter(l => !had[l]) : [];
-    if (lost.length && !await this.ask('این تصویرها پیدا نشدند', `نه در والت هستند و نه روی سایت: ${lost.join('، ')}`, 'بدون آن‌ها بفرست')) return;
+    if (lost.length && !await this.ask('این تصویرها پیدا نشدند', `نه در والت هستند و نه روی سایت: ${lost.join('، ')}`, 'بدون آن‌ها بفرست')) return false;
+    const sent = !!frontmatter(this.app, file).published;
     let r: PublishResult;
-    try { r = await this.call('publish', { update: !!frontmatter(this.app, file).published, ...b }); }
+    try { r = await this.call('publish', { update: sent, ...(sent && !draft ? { was: 'published' as const } : {}), ...b }); }
     catch (e) {
-      if (!(e instanceof ApiError) || e.status !== 409 || !/همین نامک هست/.test(e.message)) throw e;
-      if (!await this.ask('به‌روزرسانی نوشته؟', e.message, 'به‌روز کن')) return;
+      const shelved = e instanceof ApiError && /پیش‌نویس است/.test(e.message);   // از پنل یا دستگاه دیگری از انتشار درآمده
+      if (!(e instanceof ApiError) || e.status !== 409 || !(shelved || /همین نامک هست/.test(e.message))) throw e;
+      if (!await (shelved ? this.ask('دوباره منتشر شود؟', e.message, 'منتشر کن') : this.ask('به‌روزرسانی نوشته؟', e.message, 'به‌روز کن'))) return false;
       r = await this.call('publish', { update: true, ...b });
     }
-    await this.app.fileManager.processFrontMatter(file, m => { m.slug = r.slug; if (r.url) m.published = r.url; });
+    await this.app.fileManager.processFrontMatter(file, m => { m.slug = r.slug; if (r.status === 'draft') delete m.published; else if (r.url) m.published = r.url; });
     new Notice(r.message + (r.url ? '\n' + decodeURI(r.url) : ''), 8000);
+    return true;
+  }
+
+  /** از انتشار به پیش‌نویس: `draft: true` می‌گذارد و می‌فرستد. برای انتشار دوباره همان خط را بردار و بفرست. */
+  async draft(file: TFile) {
+    const fm = frontmatter(this.app, file), had = fm.draft;
+    if (fm.published && !await this.ask('برگرداندن به پیش‌نویس؟', `«${fm.title || file.basename}» از سایت برداشته می‌شود ولی روی سرور پیش‌نویس می‌ماند. نظرها و تصویرهایش هم می‌مانند.`, 'پیش‌نویس کن')) return;
+    await this.save(file);
+    await this.app.fileManager.processFrontMatter(file, m => { m.draft = true; });
+    let done = false;
+    try { done = await this.publish(file, true); }
+    finally { if (!done) await this.app.fileManager.processFrontMatter(file, m => { if (had === undefined) delete m.draft; else m.draft = had; }); }   // نرسید؛ یادداشت هم همان بماند که بود
   }
 
   async unpublish(file: TFile) {

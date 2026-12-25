@@ -14,10 +14,11 @@ class El {
   get words() { return [this.text, ...this.kids.map(k => k.words)].join(' ').trim(); }
 }
 class Button { setButtonText(t) { this.text = t; return this; } setCta() { return this; } onClick(f) { this.click = f; return this; } }
-class Input { constructor() { this.inputEl = {}; } setValue(v) { this.value = v; return this; } onChange(f) { this.type = f; return this; } }
+class Input { constructor() { this.inputEl = { addEventListener: (_, f) => { this.key = key => f({ key, preventDefault() {} }); }, focus() {} }; } setValue(v) { this.value = v; return this; } onChange(f) { this.type = f; return this; } }
 class Setting {
   constructor(el) { this.el = el.createEl('setting'); this.el.buttons = []; this.el.inputs = []; }
   setName(t) { this.el.text = t; return this; }
+  setClass(c) { this.el.cls = c; return this; }
   setDesc(t) { this.el.createDiv({ text: t }); return this; }
   addButton(f) { const b = new Button(); f(b); this.el.buttons.push(b); return this; }
   addText(f) { const i = new Input(); f(i); this.el.inputs.push(i); return this; }
@@ -30,6 +31,7 @@ class Modal {
   constructor(app) { this.app = app; this.contentEl = new El(); this.titleEl = new El(); this.modalEl = new El(); }
   open() { seen.modals.push(this); this.onOpen(); }
   close() { this.onClose(); }
+  get input() { return this.contentEl.all('setting').flatMap(s => s.inputs)[0]; }
   button(t) { return this.contentEl.all('setting').flatMap(s => s.buttons).find(b => b.text === t); }
 }
 class Plugin {
@@ -53,4 +55,4 @@ const stub = {
 const load = Module._load;
 Module._load = (name, ...rest) => name === 'obsidian' ? stub : load(name, ...rest);
 
-module.exports = { seen, El, TFile, Publisher: require('../main.js').default };
+module.exports = { seen, El, TFile, MarkdownView, Publisher: require('../main.js').default };

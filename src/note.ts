@@ -7,6 +7,9 @@ const LIMIT = 12 * 1048576;
 
 export const frontmatter = (app: App, file: TFile): Partial<FrontMatterCache> => app.metadataCache.getFileCache(file)?.frontmatter ?? {};
 
+/** همان جواب‌هایی که سایت «بله» می‌داند؛ Obsidian گاهی true را متن می‌نویسد. */
+export const isDraft = (v: unknown) => ['true', 'yes', 'on', '1', 'بله', 'آره'].includes(String(v ?? '').trim().toLowerCase());
+
 /** یادداشت و پیوست‌هایی که واقعا در آن آمده‌اند. `missing` در والت نیستند؛ شاید روی سایت باشند. */
 export async function bundle(app: App, file: TFile): Promise<Bundle & { missing: string[] }> {
   let markdown = await app.vault.read(file);

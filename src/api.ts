@@ -7,14 +7,16 @@ export interface Asset { name: string; path?: string; data: string }
 export interface Bundle { markdown: string; assets: Asset[] }
 
 export interface PreviewResult { html: string; slug: string; exists: boolean; unresolved: string[] }
-export interface PublishResult { message: string; slug: string; url?: string }
+/** `status` را موتورهای پیش از پیش‌نویس نمی‌فرستند. */
+export interface PublishResult { message: string; slug: string; url?: string; status?: 'draft' | 'scheduled' | 'published' | 'pending' }
 export interface QueueItem { id: string; kind: string; name: string; on?: string; url?: string; text?: string }
 
 /** هر درخواست و پاسخش؛ همان کارهایی که `src/Api.php` می‌شناسد. */
 export interface Calls {
   whoami: [object, { id: string; role: string }];
   preview: [Bundle, PreviewResult];
-  publish: [Bundle & { update: boolean }, PublishResult];
+  /** `was` می‌گوید این یادداشت خودش را منتشرشده می‌داند؛ اگر روی سایت پیش‌نویس شده باشد سرور اول می‌پرسد. */
+  publish: [Bundle & { update: boolean; was?: 'published' }, PublishResult];
   delete: [{ slug: string }, { message: string }];
   queue: [object, { items: QueueItem[] }];
   moderate: [{ id: string; verdict: 'approve' | 'reject' }, { message: string }];
